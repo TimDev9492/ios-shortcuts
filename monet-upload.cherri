@@ -8,7 +8,7 @@
 #define from sharesheet
 #define noinput stopwith "Share an image to upload it."
 
-// Receive the shared image
+// Receive the image
 @image = ShortcutInput
 
 // Retrieve the saved API token
