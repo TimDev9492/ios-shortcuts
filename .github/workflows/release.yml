@@ -1,4 +1,3 @@
-
 name: Build and Release Monet Shortcut
 
 on:
@@ -7,14 +6,11 @@ on:
       - main
     paths:
       - '**.cherri'
-
   workflow_dispatch:
 
-# Allow the workflow to create releases
 permissions:
   contents: write
 
-# Avoid overlapping releases
 concurrency:
   group: monet-shortcut-release
   cancel-in-progress: false
@@ -25,11 +21,12 @@ jobs:
     runs-on: macos-latest
 
     steps:
-      # 1. Checkout repository
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Needed so git diff / git log can see the previous commit
+          fetch-depth: 0
 
-      # 2. Install Cherri
       - name: Install Cherri
         run: |
           brew tap electrikmilk/cherri
@@ -39,19 +36,42 @@ jobs:
         id: changed
         shell: bash
         run: |
+          set -euo pipefail
+
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            # Manual run → compile everything
             git ls-files '*.cherri' > changed.txt
           else
-            git diff --name-only \
-              "${{ github.event.before }}" \
-              "${{ github.sha }}" \
-              -- '*.cherri' > changed.txt
+            # Push event → only files that actually changed
+            # Prefer the event payload; fall back to HEAD~1 when before is missing
+            BEFORE="${{ github.event.before }}"
+            AFTER="${{ github.sha }}"
+
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              echo "Before SHA not available or invalid – falling back to HEAD~1"
+              if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+                BEFORE="HEAD~1"
+              else
+                # First commit on the branch – treat everything as changed
+                git ls-files '*.cherri' > changed.txt
+                if [ -s changed.txt ]; then
+                  echo "has_files=true" >> "$GITHUB_OUTPUT"
+                else
+                  echo "has_files=false" >> "$GITHUB_OUTPUT"
+                fi
+                exit 0
+              fi
+            fi
+
+            git diff --name-only --diff-filter=ACMR "$BEFORE" "$AFTER" -- '*.cherri' > changed.txt
           fi
 
           if [ ! -s changed.txt ]; then
             echo "No changed Cherri files found."
             echo "has_files=false" >> "$GITHUB_OUTPUT"
           else
+            echo "Changed files:"
+            cat changed.txt
             echo "has_files=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -59,26 +79,24 @@ jobs:
         if: steps.changed.outputs.has_files == 'true'
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p release
 
           while IFS= read -r file; do
             [ -f "$file" ] || continue
 
             echo "Compiling: $file"
-
             cherri "$file" --share=anyone
 
             output="${file%.cherri}.shortcut"
-
             if [ ! -f "$output" ]; then
               echo "Compilation failed: $file"
               exit 1
             fi
 
-            # Preserve directory structure and avoid filename collisions
+            # Keep directory structure
             mkdir -p "release/$(dirname "$file")"
             mv "$output" "release/$output"
-
           done < changed.txt
 
       - name: Create GitHub Release
@@ -92,8 +110,7 @@ jobs:
 
             Commit: ${{ github.sha }}
 
-            Changed Cherri files have been compiled and attached
-            to this release.
+            Changed Cherri files have been compiled and attached to this release.
           files: release/**/*.shortcut
           fail_on_unmatched_files: true
           make_latest: true
