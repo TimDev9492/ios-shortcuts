@@ -1,0 +1,46 @@
+
+#include 'actions/web'
+#include 'actions/storage'
+
+#define name Monet Upload
+#define glyph dollar
+#define color green
+#define inputs image
+#define from sharesheet
+#define noinput stopwith "Share an image to upload it."
+
+// Receive the shared image
+@image = ShortcutInput
+
+// Retrieve the saved API token
+@token = getStoredValue("monet_api_token")
+
+// Ask for the token only if it hasn't been saved yet
+if !@token {
+    alert("Please enter your Monet API token. It will be saved for future uploads.", "Initial Setup")
+
+    @token = prompt("Enter your Monet API token:", "Text")
+
+    if !@token {
+        alert("No API token provided.", "Setup cancelled")
+        stop()
+    }
+
+    // Save the token persistently
+    storeValue("monet_api_token", @token)
+}
+
+// Upload the image
+@response = formRequest(
+    "https://monet.tim-kluge.com/upload",
+    "POST",
+    {
+        "file": "${@image}"
+    },
+    {
+        "Authorization": "Bearer {@token}"
+    }
+)
+
+// Show the API response
+show(@response)
