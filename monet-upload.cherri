@@ -19,7 +19,7 @@
 if !@token {
     alert("Please enter your Monet API token. It will be saved for future uploads.", "Initial Setup")
 
-    @token = prompt("Enter your Monet API token:", "Text")
+    @token = prompt("Enter your Monet API token:")
 
     if !@token {
         alert("No API token provided.", "Setup cancelled")
