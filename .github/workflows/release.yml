@@ -1,0 +1,99 @@
+
+name: Build and Release Monet Shortcut
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '**.cherri'
+
+  workflow_dispatch:
+
+# Allow the workflow to create releases
+permissions:
+  contents: write
+
+# Avoid overlapping releases
+concurrency:
+  group: monet-shortcut-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Compile and Release Shortcut
+    runs-on: macos-latest
+
+    steps:
+      # 1. Checkout repository
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 2. Install Cherri
+      - name: Install Cherri
+        run: |
+          brew tap electrikmilk/cherri
+          brew install electrikmilk/cherri/cherri
+
+      - name: Find changed Cherri files
+        id: changed
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            git ls-files '*.cherri' > changed.txt
+          else
+            git diff --name-only \
+              "${{ github.event.before }}" \
+              "${{ github.sha }}" \
+              -- '*.cherri' > changed.txt
+          fi
+
+          if [ ! -s changed.txt ]; then
+            echo "No changed Cherri files found."
+            echo "has_files=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_files=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compile changed shortcuts
+        if: steps.changed.outputs.has_files == 'true'
+        shell: bash
+        run: |
+          mkdir -p release
+
+          while IFS= read -r file; do
+            [ -f "$file" ] || continue
+
+            echo "Compiling: $file"
+
+            cherri "$file" --share=anyone
+
+            output="${file%.cherri}.shortcut"
+
+            if [ ! -f "$output" ]; then
+              echo "Compilation failed: $file"
+              exit 1
+            fi
+
+            # Preserve directory structure and avoid filename collisions
+            mkdir -p "release/$(dirname "$file")"
+            mv "$output" "release/$output"
+
+          done < changed.txt
+
+      - name: Create GitHub Release
+        if: steps.changed.outputs.has_files == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: shortcuts-${{ github.sha }}
+          name: Shortcuts Release (${{ github.sha }})
+          body: |
+            Automatically compiled shortcuts.
+
+            Commit: ${{ github.sha }}
+
+            Changed Cherri files have been compiled and attached
+            to this release.
+          files: release/**/*.shortcut
+          fail_on_unmatched_files: true
+          make_latest: true
